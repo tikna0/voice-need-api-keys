@@ -57,6 +57,12 @@
             <path d="M7 10h.01M10.5 10h.01M14 10h.01M17.5 10h.01M8 14h8"></path>
           </svg>
         </button>
+        <button class="icon-button" id="settingsBtn" type="button" aria-label="Open settings" aria-haspopup="dialog" aria-controls="settingsDialog" aria-keyshortcuts="Control+Comma Meta+Comma" title="Settings (Ctrl+,)">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 8.25a3.75 3.75 0 1 0 0 7.5 3.75 3.75 0 0 0 0-7.5Z"></path>
+            <path d="m19.4 13.5 1.1.85-1.1 1.9-1.35-.5a7.6 7.6 0 0 1-1.4.82l-.22 1.44h-2.2l-.38-1.4a7.6 7.6 0 0 1-1.63 0l-.38 1.4h-2.2l-.22-1.44a7.6 7.6 0 0 1-1.4-.82l-1.35.5-1.1-1.9 1.1-.85a7.5 7.5 0 0 1 0-1.64l-1.1-.85 1.1-1.9 1.35.5a7.6 7.6 0 0 1 1.4-.82l.22-1.44h2.2l.38 1.4a7.6 7.6 0 0 1 1.63 0l.38-1.4h2.2l.22 1.44a7.6 7.6 0 0 1 1.4.82l1.35-.5 1.1 1.9-1.1.85a7.5 7.5 0 0 1 0 1.64Z"></path>
+          </svg>
+        </button>
         <div class="engine-pill" id="enginePill" data-state="checking" title="Checking the local studio service...">
           <span class="engine-dot" aria-hidden="true"></span>
           <span id="engineText">Checking studio</span>
@@ -70,7 +76,7 @@
         <div class="hero-copy">
           <p class="eyebrow"><span class="eyebrow-dash" aria-hidden="true"></span>Text to speech · English</p>
           <h1 id="heroTitle">Give your words <em>a voice.</em></h1>
-          <p class="hero-sub">Type anything, choose a voice, and hear fluent, natural English in seconds. No account, no API key, no fuss.</p>
+          <p class="hero-sub">Type anything, choose a voice, and hear fluent, natural English in seconds. Start with Edge TTS or bring your own ElevenLabs API key.</p>
           <div class="hero-actions">
             <button class="btn btn-lg btn-primary" id="heroStartBtn" type="button">
               Start writing <span class="arrow" aria-hidden="true">→</span>
@@ -78,8 +84,8 @@
             <a class="text-link" href="#voices">Or pick a voice <span aria-hidden="true">→</span></a>
           </div>
           <p class="hero-note">
-            <span>No account</span>
-            <span>No API key</span>
+            <span>Edge needs no key</span>
+            <span>Optional API key</span>
             <span>Just voices</span>
           </p>
         </div>
@@ -119,9 +125,9 @@
           <div>
             <p class="eyebrow"><span class="eyebrow-dash" aria-hidden="true"></span>Studio · 01</p>
             <h2>Your voice studio</h2>
-            <p class="section-sub">Write a script, pick a voice and tune the delivery. Everything runs right here — nothing to install, nothing to sign up for.</p>
+            <p class="section-sub">Write a script, pick a voice and tune the delivery. Drafts stay in this browser; generating audio sends the script to your selected speech provider.</p>
           </div>
-          <p class="desk-hint"><strong>HEADS UP:</strong> Drafts and takes stay in this browser.</p>
+          <p class="desk-hint"><strong>HEADS UP:</strong> Drafts and recent-take history stay in this browser.</p>
         </div>
 
         <div class="layout">
@@ -158,8 +164,20 @@
                   placeholder="Type or paste something you'd like to hear…"
                   spellcheck="true"
                   autocomplete="off"
-                  aria-describedby="charCount"
+                  aria-describedby="charCount normalizationHint"
                 ></textarea>
+
+                <section class="normalization-review" id="normalizationReview" aria-labelledby="normalizationTitle">
+                  <div class="normalization-head">
+                    <div>
+                      <h3 id="normalizationTitle">Text normalization preview</h3>
+                      <p>Review possible pronunciation issues. English suggestions are approximate and never applied automatically.</p>
+                    </div>
+                    <span class="normalization-count" id="normalizationCount">Checking text…</span>
+                  </div>
+                  <p class="normalization-hint" id="normalizationHint" role="status" aria-live="polite"></p>
+                  <div class="normalization-list" id="normalizationList"></div>
+                </section>
 
                 <div class="samples" aria-label="Sample scripts">
                   <span class="samples-label">Quick starts</span>
@@ -435,7 +453,7 @@
             </div>
             <div class="note-body">
               <p class="note-meta"><span>Studio</span><span>Reference</span><span>1 min read</span></p>
-              <h3 id="note1-title">Four shortcuts worth knowing</h3>
+              <h3 id="note1-title">Five shortcuts worth knowing</h3>
               <p>Hit <strong>Ctrl + Enter</strong> to generate a take, <strong>Space</strong> to play or pause, and use the arrow keys on the waveform to scrub through the audio.</p>
               <button class="btn btn-sm" type="button" data-open-info>Open shortcuts <span class="arrow" aria-hidden="true">→</span></button>
             </div>
@@ -462,9 +480,9 @@
               <span class="window-kind">TXT</span>
             </div>
             <div class="note-body">
-              <p class="note-meta"><span>Your data</span><span>Local only</span><span>1 min read</span></p>
-              <h3 id="note3-title">Your words stay on this computer</h3>
-              <p>Drafts, voice settings, recent takes and your writing-voice skill are saved in this browser's local storage. Clear the list any time with <strong>Clear all</strong>.</p>
+              <p class="note-meta"><span>Your data</span><span>Browser + speech service</span><span>1 min read</span></p>
+              <h3 id="note3-title">Your draft stays in this browser</h3>
+              <p>Drafts, settings and recent-take history stay in this browser. Scripts are sent to the selected speech provider to make audio, then cached by this local server.</p>
               <button class="btn btn-sm" type="button" data-open-info>Open studio notes <span class="arrow" aria-hidden="true">→</span></button>
             </div>
           </article>
@@ -476,25 +494,11 @@
   <!-- ================================= FOOTER ================================ -->
   <footer class="site-footer" id="contact">
     <div class="wrap">
-      <div class="footer-cta">
-        <div>
-          <p class="eyebrow eyebrow-dark"><span class="eyebrow-dash" aria-hidden="true"></span>Contact · 03</p>
-          <h2>Got something<br>to say out loud?</h2>
-        </div>
-        <a class="btn btn-lg footer-mail-btn" href="mailto:loading-@-example.com">loading-@-example.com <span class="arrow" aria-hidden="true">↗</span></a>
-      </div>
-
       <div class="footer-grid">
         <section class="footer-panel" aria-labelledby="about-title">
           <h3 id="about-title">About this studio</h3>
-          <p>Voice Agent is a small, hand-coded English text-to-speech studio. Studio voices use Microsoft's neural TTS service; nothing here needs an account or an API key.</p>
+          <p>Voice Agent is a small, hand-coded English text-to-speech studio. Use Microsoft Edge TTS without a key, or enter your own ElevenLabs API key in Settings.</p>
           <p class="footer-small">Best viewed at 1024 × 768 · Last updated December 2026</p>
-        </section>
-
-        <section class="footer-panel" aria-labelledby="contact-title">
-          <h3 id="contact-title">Say hello</h3>
-          <p>Found a bug, have a voice request, or just want to share what you made? My inbox is always open.</p>
-          <a class="contact-mail" href="mailto:loading-@-example.com">loading-@-example.com <span aria-hidden="true">→</span></a>
         </section>
 
         <section class="footer-panel" aria-labelledby="social-title">
@@ -502,8 +506,7 @@
           <ul class="social-list">
             <li><a class="social-link" href="https://github.com/tikna0" target="_blank" rel="noopener noreferrer"><span>GitHub</span><span aria-hidden="true">↗</span></a></li>
             <li><a class="social-link" href="https://www.instagram.com/lemon.x0/" target="_blank" rel="noopener noreferrer"><span>Instagram</span><span aria-hidden="true">↗</span></a></li>
-            <li><a class="social-link" href="https://www.reddit.com/user/pixel85447/?screen_view_count=1&amp;ext-referrer=EXTERNAL" target="_blank" rel="noopener noreferrer"><span>Reddit</span><span aria-hidden="true">↗</span></a></li>
-            <li><a class="social-link" href="#" data-demo-link data-demo-message="Demo link — add your RSS feed URL here."><span>RSS feed</span><span aria-hidden="true">↗</span></a></li>
+            <li><a class="social-link" href="https://www.reddit.com/user/pixel85447/" target="_blank" rel="noopener noreferrer"><span>Reddit</span><span aria-hidden="true">↗</span></a></li>
           </ul>
         </section>
       </div>
@@ -533,6 +536,7 @@
 
     <div class="shortcut-list">
       <div><span>Generate voice</span><span class="shortcut-keys"><kbd>Ctrl</kbd><kbd>Enter</kbd></span></div>
+      <div><span>Open settings</span><span class="shortcut-keys"><kbd>Ctrl</kbd><kbd>,</kbd></span></div>
       <div><span>Play or pause audio</span><span class="shortcut-keys"><kbd>Space</kbd></span></div>
       <div><span>Seek through the take</span><span class="shortcut-keys"><kbd>←</kbd><kbd>→</kbd><span class="shortcut-note">on the waveform</span></span></div>
       <div><span>Start a fresh script</span><span class="shortcut-keys"><kbd>Clear</kbd></span></div>
@@ -540,13 +544,13 @@
 
     <div class="dialog-notes">
       <h3>How it works</h3>
-      <p>Type up to 3,000 characters of English text, pick one of 15 neural voices, and press <strong>Generate voice</strong>. Your script is sent to Microsoft's neural text-to-speech service and the finished MP3 is cached in the local <code>.cache</code> folder, ready to replay or download.</p>
+      <p>Type up to 3,000 characters of English text, pick a voice, and press <strong>Generate voice</strong>. Your script is sent to the selected speech provider and the finished MP3 is cached in the local <code>.cache</code> folder, ready to replay or download.</p>
       <h3>Offline fallback</h3>
       <p>If the studio service or internet connection is unavailable, Voice Agent falls back to your browser's own English speech engine. You still get playback and a live transcript, but not MP3 downloads.</p>
       <h3>Writing voice skill</h3>
       <p>Open <strong>Writing voice</strong> in the top bar to fill in your own writing-voice skill, saved in this browser. Copy it into any AI assistant, or download it as <code>SKILL.md</code>.</p>
       <h3>Your data</h3>
-      <p>Your draft, voice choice, delivery settings, writing-voice skill and list of recent takes are saved only in this browser's local storage. Press <strong>Clear all</strong> under Recent takes to remove the list.</p>
+      <p>Your draft, voice choice, delivery settings, writing-voice skill and recent-take history are saved in this browser. API keys are not saved in browser storage; an entered key is held in page memory and sent to this local server only for provider requests. The resulting audio and timing data are cached in <code>.cache</code>.</p>
     </div>
 
     <button class="btn-primary dialog-ok" id="closeInfoBtn2" type="button">Got it</button>
@@ -605,6 +609,71 @@
     </div>
 
     <p class="skill-status" id="skillStatus" role="status" aria-live="polite"></p>
+  </dialog>
+
+  <dialog class="info-dialog settings-dialog" id="settingsDialog" aria-labelledby="settingsTitle">
+    <div class="dialog-head">
+      <div>
+        <span class="step-label">General</span>
+        <h2 id="settingsTitle">Settings</h2>
+      </div>
+      <button class="icon-button" id="closeSettingsBtn" type="button" aria-label="Close settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"></path></svg>
+      </button>
+    </div>
+
+    <div class="settings-tabs" role="tablist" aria-label="Settings sections">
+      <button class="settings-tab is-active" id="settingsGeneralTab" type="button" role="tab" aria-selected="true" aria-controls="settingsGeneralPanel" tabindex="0">General</button>
+      <button class="settings-tab" id="settingsApiKeysTab" type="button" role="tab" aria-selected="false" aria-controls="settingsApiKeysPanel" tabindex="-1">API Keys</button>
+    </div>
+
+    <section class="settings-panel" id="settingsGeneralPanel" role="tabpanel" aria-labelledby="settingsGeneralTab">
+      <fieldset class="settings-section">
+        <legend>Theme</legend>
+        <div class="settings-theme-options">
+          <label><input type="radio" name="theme" value="system"> System</label>
+          <label><input type="radio" name="theme" value="light"> Light</label>
+          <label><input type="radio" name="theme" value="dark"> Dark</label>
+        </div>
+      </fieldset>
+
+      <label class="settings-motion-option" for="reduceMotion">
+        <input type="checkbox" id="reduceMotion">
+        <span>
+          <strong>Reduce motion</strong>
+          <small>Limit decorative transitions and playback animation.</small>
+        </span>
+      </label>
+
+      <p class="settings-local-note">Microsoft Edge TTS works without a key. Configure a personal provider key in the API Keys tab to use ElevenLabs.</p>
+    </section>
+
+    <section class="settings-panel" id="settingsApiKeysPanel" role="tabpanel" aria-labelledby="settingsApiKeysTab" tabindex="0" hidden>
+      <h3 class="settings-panel-title">Use your own API key</h3>
+      <p class="settings-panel-copy">Each person using this app can enter their own ElevenLabs credentials. They stay in this page's memory, are not written to the shared project or browser storage, and are sent to the local studio only to load voices or generate speech.</p>
+
+      <label class="settings-field-label" for="speechProvider">Speech provider</label>
+      <select class="settings-field" id="speechProvider">
+        <option value="edge">Microsoft Edge TTS (no key)</option>
+        <option value="elevenlabs">ElevenLabs (use my API key)</option>
+      </select>
+
+      <label class="settings-field-label" for="elevenLabsKey">ElevenLabs API key</label>
+      <input class="settings-field" id="elevenLabsKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your own API key">
+
+      <div class="settings-api-actions">
+        <button class="settings-load-voices" id="loadElevenLabsVoicesBtn" type="button">Load my voices</button>
+        <button class="settings-clear-key" id="clearElevenLabsKeyBtn" type="button">Clear key</button>
+      </div>
+      <label class="settings-field-label" for="elevenLabsVoice">Voice</label>
+      <select class="settings-field" id="elevenLabsVoice" disabled>
+        <option value="">Enter your key and load voices</option>
+      </select>
+
+      <p class="settings-panel-copy">Only ElevenLabs is connected for API-key speech right now. Google AI Studio, Hugging Face and OpenAI need separate speech adapters before their keys can generate audio.</p>
+      <p class="settings-panel-copy">Pace and pitch controls currently apply to Microsoft Edge TTS only.</p>
+      <p class="settings-local-note" id="apiKeyStatus" role="status" aria-live="polite">Keys are not saved. They will be cleared when you reload or close this page.</p>
+    </section>
   </dialog>
 
   <script src="/skill-template.js" defer></script>

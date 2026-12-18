@@ -5,7 +5,9 @@ Run it with:  python server.py
 It serves the web app from ./public and exposes a tiny JSON API:
 
     GET  /api/health
-    POST /api/synthesize   { text, voice, rate, pitch }
+    GET  /api/elevenlabs/voices (X-Provider-API-Key header)
+    POST /api/synthesize   { text, voice, rate, pitch, provider }
+         ElevenLabs keys are passed in the X-Provider-API-Key header.
     GET  /api/audio/<id>          (also works as /api/audio/<id>.mp3)
 """
 
@@ -13,6 +15,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
+import binascii
 import hashlib
 import json
 import mimetypes
@@ -21,6 +25,9 @@ import re
 import sys
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -37,7 +44,7 @@ MIN_RATE = -50
 MAX_PITCH = 25
 MIN_PITCH = -25
 CACHE_LIMIT = 120
-SYNTH_VERSION = "v1"
+SYNTH_VERSION = "v2"
 
 # Keep this list in sync with VOICE_CATALOG in public/app.js.
 ALLOWED_VOICES = {
@@ -251,8 +258,80 @@ def run_synthesis(text: str, voice: str, rate: int, pitch: int):
     raise last_error  # type: ignore[misc]
 
 
-def cache_key(text: str, voice: str, rate: int, pitch: int) -> str:
-    payload = f"{SYNTH_VERSION}|{voice}|{rate}|{pitch}|{text}".encode("utf-8")
+def _provider_response(request: urllib.request.Request, timeout: int = 60) -> dict:
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            data = response.read()
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            raise ValidationError("ElevenLabs rejected the API key. Check that it is valid and enabled.", status=401) from exc
+        if exc.code == 429:
+            raise ValidationError("ElevenLabs rate limit reached. Wait a moment and try again.", status=429) from exc
+        if exc.code in (400, 404):
+            raise ValidationError("ElevenLabs rejected the voice or request. Check the voice ID and try again.", status=422) from exc
+        raise ValidationError("ElevenLabs could not complete the request. Try again later.", status=502) from exc
+    except (TimeoutError, urllib.error.URLError) as exc:
+        raise ValidationError("ElevenLabs could not be reached. Check your internet connection and try again.", status=502) from exc
+
+    try:
+        result = json.loads(data)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValidationError("ElevenLabs returned an invalid response.", status=502) from exc
+    if not isinstance(result, dict):
+        raise ValidationError("ElevenLabs returned an invalid response.", status=502)
+    return result
+
+
+def list_elevenlabs_voices(api_key: str) -> list[dict]:
+    request = urllib.request.Request(
+        "https://api.elevenlabs.io/v1/voices",
+        headers={"xi-api-key": api_key, "Accept": "application/json"},
+    )
+    result = _provider_response(request, timeout=20)
+    voices = result.get("voices")
+    if not isinstance(voices, list):
+        raise ValidationError("ElevenLabs returned an invalid voice list.", status=502)
+    return [
+        {"id": voice["voice_id"], "name": voice["name"]}
+        for voice in voices
+        if isinstance(voice, dict)
+        and isinstance(voice.get("voice_id"), str)
+        and isinstance(voice.get("name"), str)
+    ]
+
+
+def run_elevenlabs(text: str, voice: str, api_key: str) -> bytes:
+    voice_id = urllib.parse.quote(voice, safe="")
+    request = urllib.request.Request(
+        f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}/with-timestamps?output_format=mp3_44100_128",
+        data=json.dumps({
+            "text": text,
+            "model_id": "eleven_multilingual_v2",
+            "voice_settings": {"stability": 0.5, "similarity_boost": 0.75},
+        }).encode("utf-8"),
+        headers={
+            "xi-api-key": api_key,
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    result = _provider_response(request)
+    audio_base64 = result.get("audio_base64")
+    if not isinstance(audio_base64, str):
+        raise ValidationError("ElevenLabs returned no audio.", status=502)
+    try:
+        audio = base64.b64decode(audio_base64, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise ValidationError("ElevenLabs returned invalid audio.", status=502) from exc
+    if not audio:
+        raise ValidationError("ElevenLabs returned no audio.", status=502)
+    return audio
+
+
+def cache_key(text: str, voice: str, rate: int, pitch: int, provider: str, api_key: str = "") -> str:
+    key_fingerprint = hashlib.sha256(api_key.encode("utf-8")).hexdigest() if api_key else ""
+    payload = f"{SYNTH_VERSION}|{provider}|{key_fingerprint}|{voice}|{rate}|{pitch}|{text}".encode("utf-8")
     return hashlib.sha256(payload).hexdigest()[:24]
 
 
@@ -285,7 +364,7 @@ def prune_cache(limit: int = CACHE_LIMIT) -> None:
                 pass
 
 
-def synthesize(payload: dict) -> dict:
+def synthesize(payload: dict, api_key: str = "") -> dict:
     text = clean_text(str(payload.get("text", "")))
     if not text:
         raise ValidationError("Write a little something first, then generate your voice.")
@@ -296,9 +375,18 @@ def synthesize(payload: dict) -> dict:
             f"That script is {len(text):,} characters. The limit is {MAX_TEXT_LENGTH:,} - trim it down and try again."
         )
 
+    provider = str(payload.get("provider", "edge")).strip().lower()
+    if provider not in {"edge", "elevenlabs"}:
+        raise ValidationError("Choose a supported speech provider.")
+
     voice = str(payload.get("voice", "")).strip()
-    if voice not in ALLOWED_VOICES:
+    if provider == "edge" and voice not in ALLOWED_VOICES:
         raise ValidationError("That voice isn't in the English studio. Pick one from the voice panel.")
+    if provider == "elevenlabs":
+        if not api_key or len(api_key) > 512 or any(ord(char) < 33 for char in api_key):
+            raise ValidationError("Enter your ElevenLabs API key in Settings → API Keys.")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", voice):
+            raise ValidationError("Load your ElevenLabs voices and select one before generating.")
 
     def int_field(name: str, default: int, low: int, high: int, label: str) -> int:
         value = payload.get(name, default)
@@ -318,12 +406,12 @@ def synthesize(payload: dict) -> dict:
     rate = int_field("rate", 0, MIN_RATE, MAX_RATE, "Pace")
     pitch = int_field("pitch", 0, MIN_PITCH, MAX_PITCH, "Pitch")
 
-    key = cache_key(text, voice, rate, pitch)
+    key = cache_key(text, voice, rate, pitch, provider, api_key)
     cached = read_cached(key)
     if cached is not None:
         return {**cached, "audioUrl": f"/api/audio/{key}", "cached": True}
 
-    if edge_tts is None:
+    if provider == "edge" and edge_tts is None:
         raise ValidationError(
             "The edge-tts package is missing. Run: pip install -r requirements.txt",
             status=503,
@@ -339,7 +427,12 @@ def synthesize(payload: dict) -> dict:
             return {**cached, "audioUrl": f"/api/audio/{key}", "cached": True}
 
         try:
-            audio, boundaries = run_synthesis(text, voice, rate, pitch)
+            if provider == "elevenlabs":
+                audio, boundaries = run_elevenlabs(text, voice, api_key), []
+            else:
+                audio, boundaries = run_synthesis(text, voice, rate, pitch)
+        except ValidationError:
+            raise
         except Exception as exc:  # noqa: BLE001
             print(f"[voice-agent] synthesis failed: {exc!r}", file=sys.stderr, flush=True)
             detail = f"{type(exc).__name__} {exc}".lower()
@@ -363,6 +456,7 @@ def synthesize(payload: dict) -> dict:
         meta = {
             "id": key,
             "voice": voice,
+            "provider": provider,
             "rate": rate,
             "pitch": pitch,
             "durationMs": duration_ms,
@@ -561,7 +655,25 @@ class VoiceAgentHandler(BaseHTTPRequestHandler):
                 "engine": "edge-tts",
                 "voices": len(ALLOWED_VOICES),
                 "edgeTtsAvailable": edge_tts is not None,
+                "apiProviders": ["elevenlabs"],
             })
+            return
+
+        if path == "/api/elevenlabs/voices":
+            api_key = (self.headers.get("X-Provider-API-Key") or "").strip()
+            if not api_key or len(api_key) > 512 or any(ord(char) < 33 for char in api_key):
+                self._send_json(422, {"error": "Enter a valid ElevenLabs API key first."})
+                return
+            try:
+                voices = list_elevenlabs_voices(api_key)
+            except ValidationError as exc:
+                self._send_json(exc.status, {"error": exc.message})
+                return
+            except Exception as exc:  # noqa: BLE001
+                print(f"[voice-agent] ElevenLabs voice lookup failed ({type(exc).__name__})", file=sys.stderr, flush=True)
+                self._send_json(502, {"error": "Could not load ElevenLabs voices. Try again later."})
+                return
+            self._send_json(200, {"voices": voices})
             return
 
         if path.startswith("/api/audio/"):
@@ -611,7 +723,8 @@ class VoiceAgentHandler(BaseHTTPRequestHandler):
 
         started = time.perf_counter()
         try:
-            result = synthesize(payload)
+            api_key = (self.headers.get("X-Provider-API-Key") or "").strip()
+            result = synthesize(payload, api_key)
         except ValidationError as exc:
             self._send_json(exc.status, {"error": exc.message})
             return

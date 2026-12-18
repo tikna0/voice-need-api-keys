@@ -1,6 +1,6 @@
 # Voice Agent — English Text-to-Speech Studio
 
-A polished, local voice studio that turns anything you type into natural English speech. Pick from 15 neural voices, tune the delivery, follow along with a live karaoke-style transcript, and download your take as an MP3. No accounts, no API keys, no build step.
+A polished, local voice studio that turns anything you type into natural English speech. Use Microsoft Edge TTS without a key, or enter your own ElevenLabs API key in Settings. Pick a voice, follow along with a live transcript, and download your take as an MP3.
 
 ![Voice Agent](public/favicon.svg)
 
@@ -28,6 +28,7 @@ Requirements: Python 3.10+, a modern browser (Chrome or Edge recommended) and an
 ## What it does
 
 - **Text to voice, English** — up to 3,000 characters per take.
+- **Text normalization preview** — flags common numbers, symbols, abbreviations and mixed-script words with optional spoken replacements. Suggestions are editable, never applied automatically, and the studio remains English-only.
 - **15 neural voices** across American, British, Australian, Canadian, Irish, Indian and New Zealand English, with female and male options.
 - **Delivery controls** — four presets (Natural, Storyteller, Bright, Calm) plus fine Pace (0.5×–1.5×) and Pitch (−15 to +15 Hz) sliders.
 - **Studio player** — a live waveform shaped by the actual audio, click/drag seeking, ±5 second skips, play/pause/stop, and a word-by-word transcript you can click to jump around.
@@ -35,6 +36,8 @@ Requirements: Python 3.10+, a modern browser (Chrome or Edge recommended) and an
 - **Recent takes** — the last 10 voices you generate are kept for quick replay.
 - **Writing voice skill** — fill in a reusable guide to your own writing voice, autosaved in the browser, then copy it or download it as `SKILL.md` for any AI assistant.
 - **Autosave** — your draft, selected voice, delivery settings and writing-voice skill survive a refresh.
+- **Settings** — choose system, light or dark theme, reduce motion, or switch to ElevenLabs with your own API key and voice.
+- **Bring your own key** — the key is held only in the current page's memory, sent to the local server for provider requests, and never written to browser storage or project files. Reloading clears it.
 - **Browser fallback** — if the neural studio is unreachable, Voice Agent switches to your browser's built-in English speech engine automatically (playback and highlighting still work; MP3 downloads need studio mode).
 
 ## Using it
@@ -58,15 +61,16 @@ Keyboard shortcuts:
 
 - `server.py` is a small Python standard-library HTTP server. It serves the app from `public/` and exposes:
   - `GET /api/health`
-  - `POST /api/synthesize` — `{ "text", "voice", "rate", "pitch" }`
+  - `POST /api/synthesize` — `{ "text", "voice", "rate", "pitch", "provider" }`; ElevenLabs keys are sent in the `X-Provider-API-Key` header.
+  - `GET /api/elevenlabs/voices` — loads the voices for the key in the `X-Provider-API-Key` header.
   - `GET /api/audio/<id>` — MP3 bytes (`/api/audio/<id>.mp3` works too)
-- `edge-tts` streams the audio and word boundaries from Microsoft's neural TTS service.
+- `edge-tts` streams audio and word boundaries from Microsoft's neural TTS service. ElevenLabs speech uses the API key entered by the current user; Google AI Studio, Hugging Face and OpenAI speech adapters are not connected yet.
 - Generated MP3s and timing metadata are cached in `.cache/` (the 120 newest clips are kept), so replaying the same text, voice and settings is instant.
 - Recent takes, the draft, settings and writing-voice skill live only in your browser's local storage. The bundled starting template is `public/skill-template.js`.
 
 ## Good to know
 
-- **Internet:** new studio takes need an internet connection because the speech is synthesized by Microsoft's neural TTS service. The script text is sent to that service; the app itself sends nothing else anywhere and has no analytics, accounts or telemetry.
+- **Internet:** new studio takes need an internet connection. The script is sent to the selected speech provider. With ElevenLabs, the entered key is forwarded by the local server and is not stored or logged by the app.
 - **Cache:** `.cache/` is local and safe to delete at any time. If a recent take's audio was pruned, clicking it re-synthesizes it automatically when the studio is online.
 - **Port in use:** the server tries the next few ports automatically. You can also pick one explicitly: `.venv\Scripts\python.exe server.py --port 9000`.
 - **Browser fallback notice:** if the top-right pill says **Browser voice mode**, either the server is not running (for example, you opened `index.html` directly instead of using `start.bat`) or the neural service is unreachable. Start the server with `start.bat` to get neural voices and MP3 downloads.

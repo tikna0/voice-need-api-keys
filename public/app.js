@@ -60,6 +60,7 @@ const STORAGE = {
   settings: 'voiceagent.settings.v1',
   history: 'voiceagent.history.v1',
   skill: 'voiceagent.skill.v1',
+  preferences: 'voiceagent.preferences.v1',
 };
 
 // The bundled starting point lives in /skill-template.js (window.SKILL_TEMPLATE).
@@ -90,6 +91,20 @@ const els = {
   engineNotice: $('engineNotice'),
   engineNoticeText: $('engineNoticeText'),
   shortcutsBtn: $('shortcutsBtn'),
+  settingsBtn: $('settingsBtn'),
+  settingsDialog: $('settingsDialog'),
+  closeSettingsBtn: $('closeSettingsBtn'),
+  settingsGeneralTab: $('settingsGeneralTab'),
+  settingsApiKeysTab: $('settingsApiKeysTab'),
+  settingsGeneralPanel: $('settingsGeneralPanel'),
+  settingsApiKeysPanel: $('settingsApiKeysPanel'),
+  speechProvider: $('speechProvider'),
+  elevenLabsKey: $('elevenLabsKey'),
+  loadElevenLabsVoicesBtn: $('loadElevenLabsVoicesBtn'),
+  clearElevenLabsKeyBtn: $('clearElevenLabsKeyBtn'),
+  elevenLabsVoice: $('elevenLabsVoice'),
+  apiKeyStatus: $('apiKeyStatus'),
+  reduceMotion: $('reduceMotion'),
   voiceSkillBtn: $('voiceSkillBtn'),
   profileChip: $('profileChip'),
   profileAvatar: $('profileAvatar'),
@@ -100,6 +115,9 @@ const els = {
   draftHint: $('draftHint'),
   clearTextBtn: $('clearTextBtn'),
   charCount: $('charCount'),
+  normalizationCount: $('normalizationCount'),
+  normalizationHint: $('normalizationHint'),
+  normalizationList: $('normalizationList'),
   generateBtn: $('generateBtn'),
   generateLabel: $('generateLabel'),
   errorBanner: $('errorBanner'),
@@ -170,10 +188,18 @@ const els = {
 
 const state = {
   selectedVoiceId: VOICE_CATALOG[0].id,
+  speechProvider: 'edge',
+  elevenLabsKey: '',
+  elevenLabsVoices: [],
   filter: 'all',
   speed: 1,
   pitch: 0,
   preset: 'natural',
+  preferences: {
+    theme: 'light',
+    reduceMotion: false,
+    returnFocus: null,
+  },
 
   isGenerating: false,
   backendOnline: false,
@@ -227,7 +253,10 @@ let analyser = null;
 let freqData = null;
 let audioGraphFailed = false;
 
-const prefersReducedMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+function shouldReduceMotion() {
+  const systemReduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  return systemReduced || state.preferences.reduceMotion;
+}
 
 const wave = {
   bars: [],
@@ -366,6 +395,39 @@ function detectPreset(speed, pitch) {
   return match || null;
 }
 
+function applyPreferences() {
+  const systemDark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  const theme = state.preferences.theme === 'system'
+    ? (systemDark ? 'dark' : 'light')
+    : state.preferences.theme;
+  document.documentElement.setAttribute('data-theme', theme);
+  document.documentElement.classList.toggle('reduce-motion', shouldReduceMotion());
+  document.querySelectorAll('input[name="theme"]').forEach((input) => {
+    input.checked = input.value === state.preferences.theme;
+  });
+  els.reduceMotion.checked = state.preferences.reduceMotion;
+}
+
+function loadPreferences() {
+  const stored = readJSON(STORAGE.preferences, {});
+  if (stored && typeof stored === 'object') {
+    if (['system', 'light', 'dark'].includes(stored.theme)) {
+      state.preferences.theme = stored.theme;
+    }
+    if (typeof stored.reduceMotion === 'boolean') {
+      state.preferences.reduceMotion = stored.reduceMotion;
+    }
+  }
+  applyPreferences();
+}
+
+function savePreferences() {
+  writeJSON(STORAGE.preferences, {
+    theme: state.preferences.theme,
+    reduceMotion: state.preferences.reduceMotion,
+  });
+}
+
 function loadStoredState() {
   const storedVoice = safeGet(STORAGE.voice);
   if (storedVoice === null) {
@@ -493,7 +555,7 @@ function selectVoice(id) {
   safeSet(STORAGE.voice, id);
   syncVoiceSelectionUI();
 
-  if (!prefersReducedMotion && typeof els.selectedVoice.animate === 'function') {
+  if (!shouldReduceMotion() && typeof els.selectedVoice.animate === 'function') {
     els.selectedVoice.animate(
       [{ transform: 'translateY(2px)', opacity: 0.75 }, { transform: 'translateY(0)', opacity: 1 }],
       { duration: 220, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' }
@@ -567,6 +629,234 @@ function updateCharCount() {
   els.charCount.textContent = `${length.toLocaleString('en-US')} / ${MAX_CHARS.toLocaleString('en-US')}`;
   els.charCount.classList.toggle('is-near', length >= MAX_CHARS * 0.9 && length < MAX_CHARS);
   els.charCount.classList.toggle('is-limit', length >= MAX_CHARS);
+  renderNormalizationReview();
+}
+
+function spellEnglishInteger(value) {
+  const number = Number(value);
+  if (!Number.isSafeInteger(number) || number < 0 || number > 999999999999) return null;
+  if (number === 0) return 'zero';
+
+  const small = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
+  const tens = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
+  const scales = ['', 'thousand', 'million', 'billion'];
+
+  function spellGroup(group) {
+    const words = [];
+    if (group >= 100) {
+      words.push(small[Math.floor(group / 100)], 'hundred');
+      group %= 100;
+    }
+    if (group >= 20) {
+      words.push(tens[Math.floor(group / 10)]);
+      if (group % 10) words.push(small[group % 10]);
+    } else if (group > 0) {
+      words.push(small[group]);
+    }
+    return words;
+  }
+
+  const groups = [];
+  let remainder = number;
+  while (remainder > 0) {
+    groups.push(remainder % 1000);
+    remainder = Math.floor(remainder / 1000);
+  }
+
+  const words = [];
+  for (let index = groups.length - 1; index >= 0; index -= 1) {
+    if (groups[index]) {
+      words.push(...spellGroup(groups[index]));
+      if (scales[index]) words.push(scales[index]);
+    }
+  }
+  return words.join(' ');
+}
+
+function spellEnglishNumber(value) {
+  const [integer, fraction] = value.replace(/,/g, '').split('.');
+  const whole = spellEnglishInteger(integer);
+  if (!whole) return null;
+  if (!fraction) return whole;
+  const digitNames = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
+  return `${whole} point ${Array.from(fraction, (digit) => digitNames[Number(digit)]).join(' ')}`;
+}
+
+function spellEnglishCurrency(value) {
+  const [integer, fraction = ''] = value.replace(/,/g, '').split('.');
+  if (fraction.length > 2) return null;
+  const dollars = Number(integer);
+  if (!Number.isSafeInteger(dollars) || dollars > 999999999999) return null;
+  const cents = Number(fraction.padEnd(2, '0'));
+  const parts = [];
+
+  if (dollars || !cents) {
+    parts.push(`${spellEnglishInteger(integer)} ${dollars === 1 ? 'dollar' : 'dollars'}`);
+  }
+  if (cents) {
+    const centsInWords = spellEnglishInteger(String(cents));
+    parts.push(`${centsInWords} ${cents === 1 ? 'cent' : 'cents'}`);
+  }
+  return parts.join(' and ');
+}
+
+function sentenceHasDevanagari(text, index) {
+  const left = Math.max(
+    text.lastIndexOf('.', index - 1),
+    text.lastIndexOf('?', index - 1),
+    text.lastIndexOf('!', index - 1),
+    text.lastIndexOf('।', index - 1),
+    text.lastIndexOf('\n', index - 1),
+  ) + 1;
+  const rightEdges = ['.', '?', '!', '।', '\n']
+    .map((mark) => text.indexOf(mark, index))
+    .filter((edge) => edge >= 0);
+  const right = rightEdges.length ? Math.min(...rightEdges) : text.length;
+  return /[\u0900-\u097f]/u.test(text.slice(left, right));
+}
+
+function findNormalizationIssues(text) {
+  const findings = [];
+  const addFinding = (start, end, kind, suggestion) => {
+    if (findings.some((item) => start < item.end && end > item.start)) return;
+    const mixedLanguage = sentenceHasDevanagari(text, start);
+    findings.push({
+      start,
+      end,
+      original: text.slice(start, end),
+      kind,
+      suggestion: mixedLanguage ? '' : suggestion,
+      mixedLanguage,
+    });
+  };
+
+  const numberPattern = /\$?[0-9\u0966-\u096F]+(?:,[0-9\u0966-\u096F]{3})*(?:\.[0-9\u0966-\u096F]+)?%?/g;
+  let match;
+  while ((match = numberPattern.exec(text))) {
+    const before = match.index > 0 ? text[match.index - 1] : '';
+    const after = text[match.index + match[0].length] || '';
+    if (/[\p{L}\p{N}_]/u.test(before) || /[\p{L}\p{N}_]/u.test(after)) continue;
+    if ((before === ',' && /[0-9\u0966-\u096F]/.test(text[match.index - 2] || '')) || (after === ',' && /[0-9\u0966-\u096F]/.test(text[match.index + match[0].length + 1] || ''))) continue;
+
+    const numberMatch = match[0].match(/^(\$?)([0-9\u0966-\u096F]+(?:,[0-9\u0966-\u096F]{3})*(?:\.[0-9\u0966-\u096F]+)?)(%)?$/);
+    if (!numberMatch) continue;
+    const [, currency, numericValue, percent] = numberMatch;
+    const mixedLanguage = sentenceHasDevanagari(text, match.index);
+    let suggestion = mixedLanguage ? '' : spellEnglishNumber(numericValue);
+    if (!suggestion && !mixedLanguage) continue;
+    if (currency && suggestion) {
+      suggestion = spellEnglishCurrency(numericValue) || `${suggestion} dollars`;
+    }
+    if (percent && suggestion) suggestion += ' percent';
+    addFinding(match.index, match.index + match[0].length, 'Number or symbol', suggestion);
+  }
+
+  const abbreviations = {
+    'dr.': 'Doctor',
+    'mr.': 'Mister',
+    'mrs.': 'Misses',
+    'ms.': 'Miz',
+    'prof.': 'Professor',
+    'etc.': 'et cetera',
+    'vs.': 'versus',
+    'e.g.': 'for example',
+    'i.e.': 'that is',
+  };
+  const abbreviationPattern = /\b(?:Dr|Mr|Mrs|Ms|Prof|etc|vs|e\.g|i\.e)\./gi;
+  while ((match = abbreviationPattern.exec(text))) {
+    addFinding(match.index, match.index + match[0].length, 'Abbreviation', abbreviations[match[0].toLowerCase()]);
+  }
+
+  const symbolWords = { '&': 'and', '@': 'at', '#': 'number', '$': 'dollar', '%': 'percent' };
+  const symbolPattern = /[&@#$%]/g;
+  while ((match = symbolPattern.exec(text))) {
+    addFinding(match.index, match.index + 1, 'Symbol', symbolWords[match[0]]);
+  }
+
+  const sentencePattern = /[^.!?।\n]+(?:[.!?।\n]|$)/gu;
+  while ((match = sentencePattern.exec(text))) {
+    if (!/[\u0900-\u097f]/u.test(match[0])) continue;
+    const latinWordPattern = /[A-Za-z]+(?:['’][A-Za-z]+)*/g;
+    let latinWord;
+    while ((latinWord = latinWordPattern.exec(match[0]))) {
+      const start = match.index + latinWord.index;
+      addFinding(start, start + latinWord[0].length, 'Mixed-script word', '');
+    }
+  }
+
+  return findings.sort((first, second) => first.start - second.start);
+}
+
+function renderNormalizationReview() {
+  if (!els.normalizationList) return;
+
+  const text = els.scriptInput.value;
+  const findings = findNormalizationIssues(text);
+  const visibleFindings = findings.slice(0, 24);
+  els.normalizationCount.textContent = `${findings.length} item${findings.length === 1 ? '' : 's'}`;
+  els.normalizationList.replaceChildren();
+
+  const hasDevanagari = /[\u0900-\u097f]/u.test(text);
+  if (hasDevanagari) {
+    els.normalizationHint.textContent = 'Devanagari detected. This studio currently generates English speech only; the preview flags text for review but does not add Hindi voice support.';
+  } else if (!text.trim()) {
+    els.normalizationHint.textContent = 'Type a script to check numbers, symbols, abbreviations, and mixed-script words.';
+  } else if (!findings.length) {
+    els.normalizationHint.textContent = 'No common pronunciation issues found. Always listen to the generated take before publishing.';
+  } else {
+    els.normalizationHint.textContent = 'English suggestions are approximate, especially for years and dates. Review before applying; nothing changes unless you choose Replace.';
+  }
+
+  visibleFindings.forEach((finding) => {
+    const row = document.createElement('div');
+    row.className = 'normalization-item';
+
+    const source = document.createElement('div');
+    source.className = 'normalization-source';
+    const original = document.createElement('strong');
+    original.textContent = finding.original;
+    const kind = document.createElement('span');
+    kind.textContent = finding.kind;
+    source.append(original, kind);
+
+    const replacement = document.createElement('input');
+    replacement.type = 'text';
+    replacement.value = finding.suggestion;
+    replacement.placeholder = finding.mixedLanguage
+      ? 'Enter a language-appropriate pronunciation'
+      : 'Enter a spoken version';
+    replacement.setAttribute('aria-label', `Spoken version for ${finding.original}`);
+
+    const apply = document.createElement('button');
+    apply.className = 'normalization-apply';
+    apply.type = 'button';
+    apply.textContent = 'Replace';
+    apply.disabled = !finding.suggestion;
+    replacement.addEventListener('input', () => {
+      apply.disabled = !replacement.value.trim();
+    });
+    apply.addEventListener('click', () => {
+      const currentText = els.scriptInput.value;
+      if (currentText.slice(finding.start, finding.end) !== finding.original) {
+        renderNormalizationReview();
+        return;
+      }
+      const spokenVersion = replacement.value.trim();
+      if (!spokenVersion) return;
+      const updated = `${currentText.slice(0, finding.start)}${spokenVersion}${currentText.slice(finding.end)}`;
+      setScriptText(updated, { save: true, flash: true });
+    });
+
+    row.append(source, replacement, apply);
+    els.normalizationList.appendChild(row);
+  });
+
+  if (findings.length > visibleFindings.length) {
+    const more = document.createElement('p');
+    more.className = 'normalization-hint';
+    more.textContent = `Showing the first ${visibleFindings.length} of ${findings.length} items.`;
+    els.normalizationList.appendChild(more);
+  }
 }
 
 function flashDraftSaved() {
@@ -621,6 +911,7 @@ function loadStoredHistory() {
         voiceId: typeof entry.voiceId === 'string' ? entry.voiceId : '',
         voiceName: entry.voiceName || (catalogVoice && catalogVoice.name) || 'Voice',
         voiceTone: entry.voiceTone || (catalogVoice && catalogVoice.tone) || 'lime',
+        provider: entry.provider === 'elevenlabs' ? 'elevenlabs' : 'edge',
         rate: Number(entry.rate) || 0,
         pitch: Number(entry.pitch) || 0,
         speed: Number(entry.speed) || 1,
@@ -646,6 +937,7 @@ function upsertHistory(entry) {
     voiceId: entry.voiceId,
     voiceName: entry.voiceName || (catalogVoice && catalogVoice.name) || 'Voice',
     voiceTone: entry.voiceTone || (catalogVoice && catalogVoice.tone) || 'lime',
+    provider: entry.provider === 'elevenlabs' ? 'elevenlabs' : 'edge',
     rate: Number(entry.rate) || 0,
     pitch: Number(entry.pitch) || 0,
     speed: Number(entry.speed) || 1,
@@ -883,7 +1175,7 @@ function scrollWordIntoView(element) {
   if (top < visibleTop + 8 || top + height > visibleBottom - 8) {
     container.scrollTo({
       top: Math.max(0, top - container.clientHeight / 2 + height / 2),
-      behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      behavior: shouldReduceMotion() ? 'auto' : 'smooth',
     });
   }
 }
@@ -1357,8 +1649,8 @@ function drawWave() {
   const mid = height / 2;
   const maxHeight = Math.max(16, height - 16);
   const now = performance.now() / 1000;
-  const useLive = state.playing && state.audioMode === 'studio' && analyser && freqData && !prefersReducedMotion;
-  const useSimulated = state.playing && state.audioMode === 'browser' && !prefersReducedMotion;
+  const useLive = state.playing && state.audioMode === 'studio' && analyser && freqData && !shouldReduceMotion();
+  const useSimulated = state.playing && state.audioMode === 'browser' && !shouldReduceMotion();
 
   if (useLive) {
     try {
@@ -1881,16 +2173,77 @@ function stopBrowserPlayback() {
    Synthesis API + generation
    -------------------------------------------------------------------------- */
 
-async function synthesizeApi(text, voiceId, rate, pitch) {
+async function loadElevenLabsVoices() {
+  const apiKey = els.elevenLabsKey.value.trim();
+  if (!apiKey || /[\u0000-\u0020]/.test(apiKey)) {
+    els.apiKeyStatus.textContent = 'Enter a valid ElevenLabs API key first.';
+    els.elevenLabsKey.focus();
+    return;
+  }
+
+  els.loadElevenLabsVoicesBtn.disabled = true;
+  els.apiKeyStatus.textContent = 'Checking your key and loading voices…';
+  try {
+    const response = await fetch('/api/elevenlabs/voices', {
+      method: 'GET',
+      headers: { 'X-Provider-API-Key': apiKey },
+      cache: 'no-store',
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data || !Array.isArray(data.voices)) {
+      throw new Error(data && typeof data.error === 'string' ? data.error : 'Could not load your ElevenLabs voices.');
+    }
+
+    state.elevenLabsKey = apiKey;
+    state.elevenLabsVoices = data.voices.filter((voice) => (
+      voice && typeof voice.id === 'string' && typeof voice.name === 'string'
+    ));
+    els.elevenLabsVoice.replaceChildren();
+    state.elevenLabsVoices.forEach((voice) => {
+      const option = document.createElement('option');
+      option.value = voice.id;
+      option.textContent = voice.name;
+      els.elevenLabsVoice.append(option);
+    });
+    els.elevenLabsVoice.disabled = state.elevenLabsVoices.length === 0;
+    if (state.elevenLabsVoices.length) {
+      state.speechProvider = 'elevenlabs';
+      els.speechProvider.value = 'elevenlabs';
+      els.apiKeyStatus.textContent = `${state.elevenLabsVoices.length} voices loaded. Your key is held only in this page's memory.`;
+    } else {
+      els.apiKeyStatus.textContent = 'No voices were returned for this key.';
+    }
+  } catch (error) {
+    state.elevenLabsKey = '';
+    state.elevenLabsVoices = [];
+    els.elevenLabsVoice.replaceChildren(new Option('Enter your key and load voices', ''));
+    els.elevenLabsVoice.disabled = true;
+    els.apiKeyStatus.textContent = error instanceof Error ? error.message : 'Could not load your ElevenLabs voices.';
+  } finally {
+    els.loadElevenLabsVoicesBtn.disabled = false;
+  }
+}
+
+async function synthesizeApi(text, voiceId, rate, pitch, provider = state.speechProvider) {
+  const apiKey = provider === 'elevenlabs' ? state.elevenLabsKey : '';
+  if (provider === 'elevenlabs' && !apiKey) {
+    throw new StudioError('Enter your ElevenLabs API key in Settings → API Keys, then load your voices.');
+  }
+  if (provider === 'elevenlabs' && !voiceId) {
+    throw new StudioError('Choose an ElevenLabs voice in Settings → API Keys.');
+  }
+
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 75000);
   let response;
 
   try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (apiKey) headers['X-Provider-API-Key'] = apiKey;
     response = await fetch('/api/synthesize', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, voice: voiceId, rate, pitch }),
+      headers,
+      body: JSON.stringify({ text, voice: voiceId, rate, pitch, provider }),
       signal: controller.signal,
     });
   } catch (error) {
@@ -1972,6 +2325,7 @@ function buildStudioEntry({ text, voice, rate, pitch, speed, data, createdAt }) 
     voiceId: voice.id,
     voiceName: voice.name,
     voiceTone: voice.tone,
+    provider: data.provider === 'elevenlabs' ? 'elevenlabs' : 'edge',
     rate,
     pitch,
     speed,
@@ -2019,7 +2373,16 @@ async function handleGenerate() {
   setGeneratingUI(true);
   haltCurrentPlayback();
 
-  const voice = getSelectedVoice();
+  const selectedVoice = getSelectedVoice();
+  const elevenLabsVoiceOption = els.elevenLabsVoice.selectedOptions[0];
+  const voice = state.speechProvider === 'elevenlabs'
+    ? {
+      ...selectedVoice,
+      id: els.elevenLabsVoice.value,
+      name: elevenLabsVoiceOption ? elevenLabsVoiceOption.textContent : 'ElevenLabs voice',
+      regionLabel: 'ElevenLabs',
+    }
+    : selectedVoice;
   const speed = state.speed;
   const pitch = Math.round(state.pitch);
   const rate = Math.round((speed - 1) * 100);
@@ -2033,6 +2396,10 @@ async function handleGenerate() {
       }
     }
     if (sequence !== state.requestSeq) return;
+
+    if (!state.backendOnline && state.speechProvider === 'elevenlabs') {
+      throw new StudioError('The local studio service must be running to send your ElevenLabs request.');
+    }
 
     if (!state.backendOnline) {
       setPlayerLoading(true, 'Waking up your browser voice…');
@@ -2142,9 +2509,12 @@ async function handleHistoryClick(entry) {
       if (!state.backendOnline) throw missingError;
 
       // The local cache was pruned. Rebuild the same take through the studio.
-      const data = await synthesizeApi(target.text, target.voiceId, target.rate, target.pitch);
+      const data = await synthesizeApi(target.text, target.voiceId, target.rate, target.pitch, target.provider);
       if (sequence !== state.requestSeq) return;
-      const voice = voiceById(target.voiceId) || getSelectedVoice();
+      const catalogVoice = voiceById(target.voiceId) || getSelectedVoice();
+      const voice = target.provider === 'elevenlabs'
+        ? { ...catalogVoice, id: target.voiceId, name: target.voiceName, tone: target.voiceTone, regionLabel: 'ElevenLabs' }
+        : catalogVoice;
       target = buildStudioEntry({
         text: target.text,
         voice,
@@ -2229,12 +2599,14 @@ async function checkStudio() {
     const response = await fetch('/api/health', { cache: 'no-store', signal: controller.signal });
     if (!response.ok) throw new Error('The studio health check failed.');
     const data = await response.json();
-    if (!data || data.ok !== true || data.edgeTtsAvailable === false) {
+    const hasEdge = Boolean(data && data.edgeTtsAvailable !== false);
+    const hasApiProvider = Boolean(data && Array.isArray(data.apiProviders) && data.apiProviders.includes('elevenlabs'));
+    if (!data || data.ok !== true || (!hasEdge && !hasApiProvider)) {
       throw new Error('The neural voice service is not available.');
     }
     state.backendOnline = true;
     state.engineChecked = true;
-    setEngineState('online', 'Studio ready', 'Neural English voices are ready. Internet is required for new takes.');
+    setEngineState('online', 'Studio ready', 'Speech providers are ready. Internet is required for new takes.');
     els.engineNotice.hidden = true;
   } catch {
     switchToBrowserFallback();
@@ -2264,6 +2636,45 @@ function closeInfoDialog() {
   } else {
     els.infoDialog.removeAttribute('open');
   }
+}
+
+function openSettingsDialog() {
+  if (!els.settingsDialog || els.settingsDialog.open) return;
+  state.preferences.returnFocus = document.activeElement;
+  if (typeof els.settingsDialog.showModal === 'function') {
+    els.settingsDialog.showModal();
+  } else {
+    els.settingsDialog.setAttribute('open', '');
+  }
+}
+
+function closeSettingsDialog() {
+  if (!els.settingsDialog) return;
+  if (typeof els.settingsDialog.close === 'function' && els.settingsDialog.open) {
+    els.settingsDialog.close();
+  } else {
+    els.settingsDialog.removeAttribute('open');
+    const opener = state.preferences.returnFocus;
+    state.preferences.returnFocus = null;
+    if (opener && typeof opener.focus === 'function') opener.focus();
+  }
+}
+
+function activateSettingsTab(tab, focus = false) {
+  const tabs = [
+    { button: els.settingsGeneralTab, panel: els.settingsGeneralPanel },
+    { button: els.settingsApiKeysTab, panel: els.settingsApiKeysPanel },
+  ];
+  if (!tabs.some((item) => item.button === tab)) return;
+
+  tabs.forEach(({ button, panel }) => {
+    const active = button === tab;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-selected', String(active));
+    button.tabIndex = active ? 0 : -1;
+    panel.hidden = !active;
+  });
+  if (focus) tab.focus();
 }
 
 /* --------------------------------------------------------------------------
@@ -2592,6 +3003,96 @@ function bindEvents() {
     if (event.target === els.infoDialog) closeInfoDialog();
   });
 
+  els.settingsBtn.addEventListener('click', openSettingsDialog);
+  els.closeSettingsBtn.addEventListener('click', closeSettingsDialog);
+  els.speechProvider.addEventListener('change', () => {
+    state.speechProvider = els.speechProvider.value;
+    if (state.speechProvider === 'elevenlabs' && !state.elevenLabsKey) {
+      els.apiKeyStatus.textContent = 'Enter your ElevenLabs API key and load your voices before generating.';
+    }
+  });
+  els.elevenLabsKey.addEventListener('input', () => {
+    const apiKey = els.elevenLabsKey.value.trim();
+    if (apiKey !== state.elevenLabsKey) {
+      state.elevenLabsKey = '';
+      state.elevenLabsVoices = [];
+      els.elevenLabsVoice.replaceChildren(new Option('Load voices after entering your key', ''));
+      els.elevenLabsVoice.disabled = true;
+    }
+    if (apiKey) {
+      els.apiKeyStatus.textContent = 'Key is held only in this page. Load your voices to check it.';
+    } else {
+      els.apiKeyStatus.textContent = 'Keys are not saved. They will be cleared when you reload or close this page.';
+    }
+  });
+  els.loadElevenLabsVoicesBtn.addEventListener('click', loadElevenLabsVoices);
+  els.clearElevenLabsKeyBtn.addEventListener('click', () => {
+    state.elevenLabsKey = '';
+    state.elevenLabsVoices = [];
+    state.speechProvider = 'edge';
+    els.elevenLabsKey.value = '';
+    els.elevenLabsVoice.replaceChildren(new Option('Enter your key and load voices', ''));
+    els.elevenLabsVoice.disabled = true;
+    els.speechProvider.value = 'edge';
+    els.apiKeyStatus.textContent = 'API key cleared from this page.';
+    els.elevenLabsKey.focus();
+  });
+  [els.settingsGeneralTab, els.settingsApiKeysTab].forEach((tab) => {
+    tab.addEventListener('click', () => activateSettingsTab(tab));
+    tab.addEventListener('keydown', (event) => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      const tabs = [els.settingsGeneralTab, els.settingsApiKeysTab];
+      const currentIndex = tabs.indexOf(tab);
+      const nextIndex = event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? tabs.length - 1
+          : (currentIndex + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
+      activateSettingsTab(tabs[nextIndex], true);
+    });
+  });
+  els.settingsDialog.addEventListener('click', (event) => {
+    if (event.target === els.settingsDialog) closeSettingsDialog();
+  });
+  els.settingsDialog.addEventListener('close', () => {
+    const opener = state.preferences.returnFocus;
+    state.preferences.returnFocus = null;
+    if (opener && typeof opener.focus === 'function') opener.focus();
+  });
+  document.querySelectorAll('input[name="theme"]').forEach((input) => {
+    input.addEventListener('change', () => {
+      if (!input.checked) return;
+      state.preferences.theme = input.value;
+      applyPreferences();
+      savePreferences();
+    });
+  });
+  els.reduceMotion.addEventListener('change', () => {
+    state.preferences.reduceMotion = els.reduceMotion.checked;
+    applyPreferences();
+    savePreferences();
+  });
+  if (window.matchMedia) {
+    const colorScheme = window.matchMedia('(prefers-color-scheme: dark)');
+    const updateSystemTheme = () => {
+      if (state.preferences.theme === 'system') applyPreferences();
+    };
+    if (typeof colorScheme.addEventListener === 'function') {
+      colorScheme.addEventListener('change', updateSystemTheme);
+    } else if (typeof colorScheme.addListener === 'function') {
+      colorScheme.addListener(updateSystemTheme);
+    }
+
+    const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const updateSystemMotion = () => applyPreferences();
+    if (typeof motionPreference.addEventListener === 'function') {
+      motionPreference.addEventListener('change', updateSystemMotion);
+    } else if (typeof motionPreference.addListener === 'function') {
+      motionPreference.addListener(updateSystemMotion);
+    }
+  }
+
   els.voiceSkillBtn.addEventListener('click', openSkillDialog);
   els.profileChip.addEventListener('click', openSkillDialog);
   els.closeSkillBtn.addEventListener('click', closeSkillDialog);
@@ -2610,8 +3111,23 @@ function bindEvents() {
   document.addEventListener('keydown', (event) => {
     if (event.defaultPrevented) return;
 
-    const dialogOpen = (els.infoDialog && els.infoDialog.open) || (els.skillDialog && els.skillDialog.open);
+    if (event.key === 'Escape' && els.settingsDialog.open) {
+      event.preventDefault();
+      closeSettingsDialog();
+      return;
+    }
+
     const mod = event.ctrlKey || event.metaKey;
+    if (mod && event.key === ',') {
+      event.preventDefault();
+      if (els.settingsDialog.open) closeSettingsDialog();
+      else openSettingsDialog();
+      return;
+    }
+
+    const dialogOpen = (els.infoDialog && els.infoDialog.open)
+      || (els.skillDialog && els.skillDialog.open)
+      || (els.settingsDialog && els.settingsDialog.open);
     if (mod && event.key === 'Enter') {
       if (dialogOpen) return;
       event.preventDefault();
@@ -2659,6 +3175,7 @@ function bindEvents() {
    -------------------------------------------------------------------------- */
 
 function init() {
+  loadPreferences();
   loadStoredState();
   loadSkillState();
   state.history = loadStoredHistory();
